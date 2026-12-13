@@ -1,0 +1,6 @@
+.pio/
+.vscode/
+.claude/settings.local.json
+.cache
+.dummy
+compile_commands.json
