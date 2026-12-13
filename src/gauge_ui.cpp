@@ -10,11 +10,18 @@ static const lv_color_t COLOR_P2 = lv_color_hex(0xFF2D2D);
 static const lv_color_t COLOR_DIM = lv_color_hex(0x8A9199);
 static const lv_color_t COLOR_LOW = lv_color_hex(0xFF5A36);
 
+// How long the change indicator stays up after the knob stops turning.
+static const uint32_t DELTA_HIDE_MS = 2000;
+
 static int memory = 0;
+static int pending_delta = 0;  // net change since the knob started turning
 
 static lv_obj_t *ring_left;
 static lv_obj_t *ring_right;
 static lv_obj_t *number_label;
+static lv_obj_t *delta_label;
+static lv_timer_t *delta_timer;
+static lv_coord_t delta_inner_x;  // distance from centre to the indicator's inner edge
 static lv_obj_t *bat_body;
 static lv_obj_t *bat_nub;
 static lv_obj_t *bat_bars[3];
@@ -78,6 +85,24 @@ static void render() {
     lv_obj_set_style_arc_color(ring_left, left, LV_PART_MAIN);
     lv_obj_set_style_arc_color(ring_right, right, LV_PART_MAIN);
     lv_label_set_text_fmt(number_label, "%d", abs(memory));
+
+    // Change indicator: "+N" right of the number, "-N" left of it.
+    if (pending_delta == 0) {
+        lv_obj_add_flag(delta_label, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_label_set_text_fmt(delta_label, "%+d", pending_delta);
+    // Fixed spot just outside where "10" would be, whatever number is showing.
+    lv_obj_update_layout(delta_label);
+    lv_coord_t x = delta_inner_x + lv_obj_get_width(delta_label) / 2;
+    lv_obj_align(delta_label, LV_ALIGN_CENTER, pending_delta > 0 ? x : -x, 4);
+    lv_obj_clear_flag(delta_label, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void hide_delta(lv_timer_t *t) {
+    lv_timer_pause(t);
+    pending_delta = 0;
+    render();
 }
 
 // High (>60%): 3 bars, medium (>25%): 2 bars, low: 1 bar in red.
@@ -112,6 +137,18 @@ void gauge_ui_init() {
     lv_obj_set_style_text_color(number_label, lv_color_white(), 0);
     lv_obj_align(number_label, LV_ALIGN_CENTER, 0, 4);
 
+    delta_label = lv_label_create(scr);
+    lv_obj_set_style_text_font(delta_label, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(delta_label, lv_color_white(), 0);
+    lv_obj_add_flag(delta_label, LV_OBJ_FLAG_HIDDEN);
+
+    lv_point_t widest;
+    lv_txt_get_size(&widest, "10", &font_memory_150, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    delta_inner_x = widest.x / 2 + 6;
+
+    delta_timer = lv_timer_create(hide_delta, DELTA_HIDE_MS, nullptr);
+    lv_timer_pause(delta_timer);
+
     make_battery_icon(scr);
 
     render();
@@ -122,11 +159,16 @@ void gauge_ui_init() {
 void gauge_ui_adjust(int delta) {
     int m = constrain(memory + delta, -MEMORY_LIMIT, MEMORY_LIMIT);
     if (m == memory) return;
+    pending_delta += m - memory;
     memory = m;
+    lv_timer_reset(delta_timer);
+    lv_timer_resume(delta_timer);
     render();
 }
 
 void gauge_ui_reset() {
     memory = 0;
+    pending_delta = 0;
+    lv_timer_pause(delta_timer);
     render();
 }
