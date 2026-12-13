@@ -11,6 +11,7 @@ A digital memory gauge for the Digimon Card Game, built on the Waveshare ESP32-S
   - **Red:** Player 2
   - **Half blue, half red:** memory is at 0
 - The large white number in the centre is the current memory. There's no player label: the ring colour shows whose memory it is.
+- While you turn the knob, a small white number beside the memory shows the total change so far: **+N** on the right when turning clockwise, **-N** on the left when turning counter-clockwise. It disappears 2 seconds after the knob stops.
 - The battery icon at the bottom shows the charge level:
   - **3 bars:** high (above 60%)
   - **2 bars:** medium (26–60%)
@@ -43,6 +44,7 @@ The first build downloads the ESP32 toolchain and libraries, which takes a few m
 | Reset hold time (`RESET_HOLD_MS`) | `src/main.cpp` |
 | Memory range (`MEMORY_LIMIT`) | `src/gauge_ui.h` |
 | Player colours | `src/gauge_ui.cpp` |
+| Change indicator hide delay (`DELTA_HIDE_MS`) | `src/gauge_ui.cpp` |
 | Battery level thresholds (`update_battery`) | `src/gauge_ui.cpp` |
 
 ## Project layout
