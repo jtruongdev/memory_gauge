@@ -9,6 +9,7 @@ static const lv_color_t COLOR_P1 = lv_color_hex(0x1E6BFF);
 static const lv_color_t COLOR_P2 = lv_color_hex(0xFF2D2D);
 static const lv_color_t COLOR_DIM = lv_color_hex(0x8A9199);
 static const lv_color_t COLOR_LOW = lv_color_hex(0xFF5A36);
+static const lv_color_t COLOR_CHARGE = lv_color_hex(0x34C759);
 
 // How long the change indicator stays up after the knob stops turning.
 static const uint32_t DELTA_HIDE_MS = 2000;
@@ -16,15 +17,25 @@ static const uint32_t DELTA_HIDE_MS = 2000;
 static int memory = 0;
 static int pending_delta = 0;  // net change since the knob started turning
 
+// Turn tracking. Whose turn it is follows which side memory is on; 0 means not yet known.
+static int active = 0;  // -1 = Player 1, +1 = Player 2
+static int turn = 1;    // every turn in the game: 1 = first player's first turn, 2 = second player's first
+// One continuous turn of the knob is one action: it can pass the turn at most once.
+static bool in_action = false;
+static int action_start_active, action_start_turn;
+
 static lv_obj_t *ring_left;
 static lv_obj_t *ring_right;
 static lv_obj_t *number_label;
 static lv_obj_t *delta_label;
+static lv_obj_t *player_label;
+static lv_obj_t *turn_label;
 static lv_timer_t *delta_timer;
 static lv_coord_t delta_inner_x;  // distance from centre to the indicator's inner edge
 static lv_obj_t *bat_body;
 static lv_obj_t *bat_nub;
 static lv_obj_t *bat_bars[3];
+static lv_obj_t *bat_bolt;
 
 static lv_obj_t *make_half_ring(lv_obj_t *parent, uint16_t start, uint16_t end) {
     lv_obj_t *arc = lv_arc_create(parent);
@@ -71,6 +82,13 @@ static void make_battery_icon(lv_obj_t *parent) {
         lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     }
 
+    bat_bolt = lv_label_create(bat_body);
+    lv_obj_add_flag(bat_bolt, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_set_style_text_font(bat_bolt, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(bat_bolt, COLOR_CHARGE, 0);
+    lv_label_set_text(bat_bolt, LV_SYMBOL_CHARGE);
+    lv_obj_center(bat_bolt);
+
     bat_nub = make_box(icon);
     lv_obj_set_size(bat_nub, 3, 8);
     lv_obj_set_style_radius(bat_nub, 1, 0);
@@ -85,6 +103,16 @@ static void render() {
     lv_obj_set_style_arc_color(ring_left, left, LV_PART_MAIN);
     lv_obj_set_style_arc_color(ring_right, right, LV_PART_MAIN);
     lv_label_set_text_fmt(number_label, "%d", abs(memory));
+
+    if (active == 0) {
+        lv_obj_add_flag(player_label, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_label_set_text_fmt(player_label, "PLAYER %d", active < 0 ? 1 : 2);
+        lv_obj_set_style_text_color(player_label, active < 0 ? COLOR_P1 : COLOR_P2, 0);
+        lv_obj_clear_flag(player_label, LV_OBJ_FLAG_HIDDEN);
+    }
+    // Each player's own turn count: turns 1 and 2 are both players' first turn.
+    lv_label_set_text_fmt(turn_label, "TURN %d", (turn + 1) / 2);
 
     // Change indicator: "+N" right of the number, "-N" left of it.
     if (pending_delta == 0) {
@@ -102,20 +130,26 @@ static void render() {
 static void hide_delta(lv_timer_t *t) {
     lv_timer_pause(t);
     pending_delta = 0;
+    in_action = false;
     render();
 }
 
 // High (>60%): 3 bars, medium (>25%): 2 bars, low: 1 bar in red.
+// Charging: green outline with a lightning bolt in place of the bars.
 static void update_battery(lv_timer_t *) {
+    battery_update();
+    bool charging = battery_charging();
     int p = battery_percent();
-    int bars = p > 60 ? 3 : p > 25 ? 2 : 1;
-    lv_color_t c = bars == 1 ? COLOR_LOW : COLOR_DIM;
+    int bars = charging ? 0 : p > 60 ? 3 : p > 25 ? 2 : 1;
+    lv_color_t c = charging ? COLOR_CHARGE : bars == 1 ? COLOR_LOW : COLOR_DIM;
     lv_obj_set_style_border_color(bat_body, c, 0);
     lv_obj_set_style_bg_color(bat_nub, c, 0);
     for (int i = 0; i < 3; i++) {
         lv_obj_set_style_bg_color(bat_bars[i], c, 0);
         lv_obj_set_style_bg_opa(bat_bars[i], i < bars ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
+    if (charging) lv_obj_clear_flag(bat_bolt, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(bat_bolt, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void on_long_press(lv_event_t *) {
@@ -136,6 +170,18 @@ void gauge_ui_init() {
     lv_obj_set_style_text_font(number_label, &font_memory_150, 0);
     lv_obj_set_style_text_color(number_label, lv_color_white(), 0);
     lv_obj_align(number_label, LV_ALIGN_CENTER, 0, 4);
+
+    // Player and turn stacked above the digits (the number's box is the digit height).
+    player_label = lv_label_create(scr);
+    lv_obj_set_style_text_font(player_label, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_letter_space(player_label, 1, 0);
+    lv_obj_align(player_label, LV_ALIGN_CENTER, 0, -92);
+
+    turn_label = lv_label_create(scr);
+    lv_obj_set_style_text_font(turn_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(turn_label, lv_color_white(), 0);
+    lv_obj_set_style_text_letter_space(turn_label, 1, 0);
+    lv_obj_align(turn_label, LV_ALIGN_CENTER, 0, -70);
 
     delta_label = lv_label_create(scr);
     lv_obj_set_style_text_font(delta_label, &lv_font_montserrat_20, 0);
@@ -159,8 +205,24 @@ void gauge_ui_init() {
 void gauge_ui_adjust(int delta) {
     int m = constrain(memory + delta, -MEMORY_LIMIT, MEMORY_LIMIT);
     if (m == memory) return;
+    if (!in_action) {
+        in_action = true;
+        action_start_active = active;
+        action_start_turn = turn;
+    }
     pending_delta += m - memory;
     memory = m;
+
+    // Memory on the other player's side passes the turn. Returning to the
+    // starting side (or 0) within the same action undoes it.
+    int side = (memory > 0) - (memory < 0);
+    if (side == 0 || side == action_start_active) {
+        active = action_start_active;
+        turn = action_start_turn;
+    } else {
+        active = side;
+        turn = action_start_turn + 1;
+    }
     lv_timer_reset(delta_timer);
     lv_timer_resume(delta_timer);
     render();
@@ -169,6 +231,9 @@ void gauge_ui_adjust(int delta) {
 void gauge_ui_reset() {
     memory = 0;
     pending_delta = 0;
+    active = 0;
+    turn = 1;
+    in_action = false;
     lv_timer_pause(delta_timer);
     render();
 }
